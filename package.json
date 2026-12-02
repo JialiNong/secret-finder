@@ -1,0 +1,15 @@
+{
+  "name": "secret-finder",
+  "version": "0.1.0",
+  "description": "CLI that finds hardcoded secrets in a git diff, a commit, or the working tree",
+  "type": "module",
+  "bin": {
+    "secret-finder": "bin/secret-finder.js"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.js"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

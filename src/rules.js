@@ -1,0 +1,85 @@
+// Detection rules. Each regex must expose the secret as the named group
+// `secret`. Rules are ordered by confidence: when two rules match overlapping
+// text on the same line, the earlier rule wins.
+//
+// `generic: true` rules are heuristic, so their values go through the
+// placeholder and entropy filters in scan.js. Provider rules do not.
+
+export const RULES = [
+  {
+    id: 'private-key',
+    reason: 'Private key block',
+    regex: /(?<secret>-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----)/g,
+    redact: false, // the header itself is not secret
+  },
+  {
+    id: 'aws-access-key-id',
+    reason: 'AWS access key ID',
+    regex: /\b(?<secret>(?:AKIA|ASIA|ABIA|ACCA)[0-9A-Z]{16})\b/g,
+  },
+  {
+    id: 'aws-secret-access-key',
+    reason: 'AWS secret access key',
+    regex:
+      /aws_?secret_?(?:access_?)?key["']?\s*[:=]\s*["']?(?<secret>[A-Za-z0-9/+=]{40})(?![A-Za-z0-9/+=])/gi,
+  },
+  {
+    id: 'github-token',
+    reason: 'GitHub token',
+    regex: /\b(?<secret>(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{82})\b/g,
+  },
+  {
+    id: 'slack-token',
+    reason: 'Slack token',
+    regex: /\b(?<secret>xox[abposr]-[A-Za-z0-9-]{10,})/g,
+  },
+  {
+    id: 'slack-webhook',
+    reason: 'Slack incoming webhook URL',
+    regex: /(?<secret>https:\/\/hooks\.slack\.com\/services\/T[A-Za-z0-9_]+\/B[A-Za-z0-9_]+\/[A-Za-z0-9_]+)/g,
+  },
+  {
+    id: 'stripe-secret-key',
+    reason: 'Stripe live secret key',
+    regex: /\b(?<secret>(?:sk|rk)_live_[A-Za-z0-9]{20,})/g,
+  },
+  {
+    id: 'google-api-key',
+    reason: 'Google API key',
+    regex: /\b(?<secret>AIza[0-9A-Za-z_-]{35})(?![0-9A-Za-z_-])/g,
+  },
+  {
+    id: 'anthropic-api-key',
+    reason: 'Anthropic API key',
+    regex: /\b(?<secret>sk-ant-[A-Za-z0-9_-]{20,})/g,
+  },
+  {
+    id: 'jwt',
+    reason: 'JSON Web Token',
+    regex: /\b(?<secret>eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,})/g,
+  },
+  {
+    id: 'url-credentials',
+    reason: 'Password embedded in a URL',
+    regex: /\b[a-z][a-z0-9+.-]*:\/\/[^\s:@/"'`]+:(?<secret>[^\s:@/"'`]{3,})@[^\s/"'`]+/gi,
+    generic: true,
+  },
+  {
+    // password = "...", "apiKey": "...", token: '...'
+    // Quantifiers on the key are bounded so a huge minified line cannot
+    // trigger catastrophic backtracking.
+    id: 'generic-assignment',
+    reason: 'Hardcoded value assigned to a secret-like name',
+    regex:
+      /(?<key>[\w.-]{0,40}?(?:password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|credential)[\w.-]{0,40}?)["']?\s*(?::=|=>|[:=])\s*(?<q>["'`])(?<secret>[^"'`\s]{6,})\k<q>/gi,
+    generic: true,
+  },
+  {
+    // .env / shell style: DB_PASSWORD=hunter22
+    id: 'env-assignment',
+    reason: 'Hardcoded value for a secret-like environment variable',
+    regex:
+      /^\s*(?:export\s+)?(?<key>[A-Z0-9_]{0,40}(?:PASSWORD|PASSWD|PWD|SECRET|TOKEN|API_?KEY|ACCESS_?KEY|PRIVATE_?KEY|CREDENTIALS?)[A-Z0-9_]{0,40})\s*=\s*(?<secret>[^\s"'`#]{6,})\s*$/g,
+    generic: true,
+  },
+];
