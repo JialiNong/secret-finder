@@ -14,11 +14,14 @@ npm test                                    # 4 tests, node:test
 # 1. Uncommitted changes (staged + unstaged + untracked files), default
 node bin/secret-finder.js
 
-# 2. One commit
+# 2. Only staged changes (what `git commit` will record)
+node bin/secret-finder.js --staged
+
+# 3. One commit
 node bin/secret-finder.js --commit HEAD
 node bin/secret-finder.js --commit 3f78685
 
-# 3. A diff from a file or stdin
+# 4. A diff from a file or stdin
 node bin/secret-finder.js --diff change.patch
 git diff main...feature | node bin/secret-finder.js --diff -
 
@@ -36,9 +39,35 @@ config.js:2:9  aws-access-key-id  AWS access key ID  AKIA************NDOM
 2 potential secret(s) found.
 ```
 
-Exit codes: `0` nothing found, `1` findings, `2` usage or git error. That makes
-it usable as a pre-commit hook or CI step. To silence a known false positive,
-put `secret-finder:ignore` anywhere on that line.
+Exit codes: `0` nothing found, `1` findings, `2` usage or git error. Hooks and
+CI rely on a non-zero exit code to block a commit or fail a build. To silence a
+known false positive, put `secret-finder:ignore` anywhere on that line.
+
+Stdin must be asked for explicitly (`--diff -`). If the tool read stdin
+whenever it was not a terminal, a CI job with an empty stdin would scan
+nothing and report "clean".
+
+## Use it as a pre-commit hook and in CI
+
+```bash
+# .git/hooks/pre-commit  (then: chmod +x .git/hooks/pre-commit)
+#!/bin/sh
+exec node /path/to/secret-finder/bin/secret-finder.js --staged
+```
+
+The hook uses `--staged`, not the default mode. The index is what gets
+committed, and it can differ from the files on disk. If a secret is staged and
+then deleted from the file without re-staging, a working-tree scan misses it.
+
+A hook alone is not enough. `git commit --no-verify` skips it, and a
+contributor may never install it. Run the same tool in CI as a second line of
+defense, for example on each commit of a pull request:
+
+```bash
+for c in $(git rev-list origin/main..HEAD); do
+  node bin/secret-finder.js --commit "$c" || exit 1
+done
+```
 
 ## How it works
 
@@ -72,6 +101,14 @@ Design choices worth noting:
   of being run as a git option.
 - Git output is pinned (`--no-color --no-ext-diff --no-textconv`, fixed
   `a/` `b/` prefixes, `core.quotepath=off`) so user config cannot break parsing.
+- Lock files and minified files are not skipped. There is no standalone
+  entropy rule, so their hashes do not match anything. Skipping them would
+  also hide real leaks such as a registry URL with an auth token in
+  `package-lock.json`.
+- No dependencies: `node:util` parseArgs, `node:child_process`, `node:test`.
+- In production I would use gitleaks or trufflehog. The rule design here
+  follows theirs (provider regexes first, entropy as a filter, allowlists).
+  The task asked for a from-scratch tool.
 - I did not use an LLM to classify findings. Sending suspected secrets to a
   third-party API would itself be a leak.
 
@@ -93,6 +130,10 @@ Design choices worth noting:
   (`.gitignore`) are skipped, which is usually what you want.
 - Merge commits are scanned against their first parent only. Conflict
   resolutions that differ from both parents are not looked at separately.
+
+**If a secret was already pushed:** rotate it right away. Removing it in a
+new commit, or even rewriting history, is not enough, because clones, forks
+and caches may already have it.
 
 **Noise (false positives)**
 
@@ -117,7 +158,9 @@ Design choices worth noting:
 - A config file for custom rules and allowlists, and a baseline file for
   findings already accepted.
 - Scanning a whole commit range or full history (`git log -p`).
-- A git pre-commit hook installer.
+- A command that installs the pre-commit hook.
+- A standalone high-entropy rule for unknown key formats, behind a flag
+  because of its noise.
 
 ## Tests
 
@@ -125,8 +168,10 @@ Design choices worth noting:
   content line, and the "no newline" marker.
 - `test/scan.test.js`: provider and generic detections with redaction, plus a
   list of things that must not be flagged.
-- `test/cli.test.js`: end to end in a temporary git repo, covering `--commit`,
-  the working tree with an untracked `.env`, and rejection of option injection.
+- `test/cli.test.js`: end to end in a temporary git repo, covering `--commit`
+  with the right line number, the working tree with an untracked `.env`,
+  `--staged` catching a secret that was removed from the file after staging,
+  and rejection of option injection.
 
 Fake secrets in tests are built by string concatenation, so this repo never
 contains a full token that GitHub push protection or other scanners would

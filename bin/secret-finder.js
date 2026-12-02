@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { parseArgs } from 'node:util';
 import { parseDiff } from '../src/diff.js';
-import { commitDiff, readDiffFile, workingTreeDiff } from '../src/input.js';
+import { commitDiff, readDiffFile, stagedDiff, workingTreeDiff } from '../src/input.js';
 import { scanLines } from '../src/scan.js';
 
 const USAGE = `Usage: secret-finder [options]
@@ -11,6 +11,7 @@ Scans the lines a change ADDS and reports likely secrets.
 Input (pick one; default is the working tree):
   --diff <file>     read a unified diff from a file ("-" for stdin)
   --commit <rev>    scan one commit (hash, branch, HEAD~1, ...)
+  --staged          scan only staged changes (use this in a pre-commit hook)
   (none)            scan uncommitted changes, staged + unstaged + untracked
 
 Options:
@@ -28,6 +29,7 @@ async function main(argv) {
       options: {
         diff: { type: 'string' },
         commit: { type: 'string' },
+        staged: { type: 'boolean', default: false },
         json: { type: 'boolean', default: false },
         help: { type: 'boolean', short: 'h', default: false },
       },
@@ -40,8 +42,9 @@ async function main(argv) {
     console.log(USAGE);
     return 0;
   }
-  if (args.diff !== undefined && args.commit !== undefined) {
-    console.error('Use either --diff or --commit, not both.');
+  const modes = [args.diff !== undefined, args.commit !== undefined, args.staged].filter(Boolean);
+  if (modes.length > 1) {
+    console.error('Use only one of --diff, --commit, --staged.');
     return 2;
   }
 
@@ -50,6 +53,7 @@ async function main(argv) {
   try {
     if (args.diff !== undefined) diffText = await readDiffFile(args.diff);
     else if (args.commit !== undefined) diffText = await commitDiff(args.commit, cwd);
+    else if (args.staged) diffText = await stagedDiff(cwd);
     else diffText = await workingTreeDiff(cwd);
   } catch (err) {
     const msg = err.stderr?.trim() || err.message;

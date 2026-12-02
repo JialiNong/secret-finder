@@ -16,7 +16,7 @@ const git = (...args) =>
   execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], { cwd: repo });
 const cli = (...args) => spawnSync(process.execPath, [CLI, ...args], { cwd: repo, encoding: 'utf8' });
 
-test('end to end: commit, working tree (incl. untracked), and bad input', () => {
+test('end to end: commit, working tree (incl. untracked), staged, and bad input', () => {
   git('init', '-q');
   writeFileSync(join(repo, 'config.js'), 'module.exports = {};\n');
   git('add', '.');
@@ -43,6 +43,19 @@ test('end to end: commit, working tree (incl. untracked), and bad input', () => 
     JSON.parse(wt.stdout).map((f) => [f.file, f.line, f.rule]),
     [['.env', 2, 'env-assignment']],
   );
+
+  // --staged scans what will be committed: a secret that is staged but then
+  // removed from the file on disk is still caught.
+  writeFileSync(join(repo, 'config.js'), `module.exports = {\n  key: "${AWS_ID}",\n  password: "Zq81mWv0pLx4",\n};\n`);
+  git('add', 'config.js');
+  writeFileSync(join(repo, 'config.js'), `module.exports = {\n  key: "${AWS_ID}",\n};\n`);
+  const staged = cli('--staged', '--json');
+  assert.equal(staged.status, 1, staged.stderr);
+  assert.deepEqual(
+    JSON.parse(staged.stdout).map((f) => [f.file, f.line, f.rule]),
+    [['config.js', 3, 'generic-assignment']],
+  );
+  assert.equal(cli('--staged', '--commit', 'HEAD').status, 2);
 
   // A git option passed as a revision is rejected, not executed.
   const injected = cli('--commit=--output=pwned.txt');

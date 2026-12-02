@@ -45,6 +45,13 @@ export async function commitDiff(rev, cwd) {
   return git(['show', '--format=', '--diff-merges=first-parent', ...DIFF_FLAGS, sha], cwd);
 }
 
+// What `git commit` would record: the index against HEAD. This is the right
+// input for a pre-commit hook. The working tree can differ from the index, so
+// scanning it could miss a staged secret that was later edited out of the file.
+export async function stagedDiff(cwd) {
+  return git(['diff', '--cached', ...DIFF_FLAGS], cwd);
+}
+
 export async function workingTreeDiff(cwd) {
   // Diff the working tree (staged + unstaged) against HEAD. A repo with no
   // commits yet has no HEAD, so compare against the empty tree instead.
