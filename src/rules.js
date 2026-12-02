@@ -56,12 +56,12 @@ export const RULES = [
   {
     id: 'jwt',
     reason: 'JSON Web Token',
-    regex: /\b(?<secret>eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,})/g,
+    regex: /\b(?<secret>eyJ[A-Za-z0-9_-]{10,300}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,})/g,
   },
   {
     id: 'url-credentials',
     reason: 'Password embedded in a URL',
-    regex: /\b[a-z][a-z0-9+.-]*:\/\/[^\s:@/"'`]+:(?<secret>[^\s:@/"'`]{3,})@[^\s/"'`]+/gi,
+    regex: /\b[a-z][a-z0-9+.-]{0,30}:\/\/[^\s:@/"'`]+:(?<secret>[^\s:@/"'`]{3,})@[^\s/"'`]+/gi,
     generic: true,
   },
   {

@@ -77,3 +77,15 @@ missing `--staged` mode and a test showing why a hook must scan the index,
 not the working tree. It added the hook and CI setup, key rotation, and the
 gitleaks note to the README. It chose not to skip lock files and explained
 why in the README.
+
+## Prompt 7: test coverage
+
+> OK, so now, have you written tests for all the cases that should be
+> covered, or at least most of them?
+
+**What the AI did:** It said no. The `--diff` file/stdin input had no test,
+and neither did several rules or edge cases. It added tests for all of them.
+The new tests found two real bugs, which it fixed:
+
+- quadratic regex time on long lines, 20 s for 160 KB
+- octal-escaped non-ASCII file names were not decoded

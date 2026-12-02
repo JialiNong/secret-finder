@@ -99,6 +99,11 @@ Design choices worth noting:
 - Git is called with `execFile` (no shell), and with `--end-of-options` plus
   `rev-parse --verify`. A "commit" like `--output=/tmp/x` is rejected instead
   of being run as a git option.
+- Every regex quantifier that can run over unrelated text is bounded. While
+  writing the tests I found that a 160 KB minified-style line (`a.a.a.…`)
+  took 20 seconds, because the URL rule's scheme part was unbounded. The URL
+  scheme and the JWT header are now capped, and a test guards against
+  regressions.
 - Git output is pinned (`--no-color --no-ext-diff --no-textconv`, fixed
   `a/` `b/` prefixes, `core.quotepath=off`) so user config cannot break parsing.
 - Lock files and minified files are not skipped. There is no standalone
@@ -164,14 +169,25 @@ and caches may already have it.
 
 ## Tests
 
-- `test/diff.test.js`: line numbers across hunks, deleted and new files, a `++`
-  content line, and the "no newline" marker.
-- `test/scan.test.js`: provider and generic detections with redaction, plus a
-  list of things that must not be flagged.
-- `test/cli.test.js`: end to end in a temporary git repo, covering `--commit`
-  with the right line number, the working tree with an untracked `.env`,
-  `--staged` catching a secret that was removed from the file after staging,
-  and rejection of option injection.
+`npm test` runs 8 tests in 3 files, using only `node:test`.
+
+- `test/diff.test.js`, the parser:
+  - line numbers across hunks, with deleted and new files, a `++` content
+    line, and the "no newline" marker
+  - CRLF line endings, quoted and octal-escaped non-ASCII paths, and plain
+    GNU diff output
+- `test/scan.test.js`, the rules:
+  - provider and generic detections with redaction
+  - a list of things that must not be flagged
+  - one sample per provider rule
+  - a speed check on 160 KB hostile lines
+- `test/cli.test.js`, end to end in temporary git repos:
+  - every input mode (`--commit`, `--staged`, the working tree, `--diff` from
+    a file and from stdin)
+  - correct file and line numbers, human and JSON output, exit codes 0/1/2
+  - an untracked `.env`, a repo with no commits, a merge commit
+  - skipped binary and ignored files
+  - running outside a git repo, and rejection of option injection
 
 Fake secrets in tests are built by string concatenation, so this repo never
 contains a full token that GitHub push protection or other scanners would

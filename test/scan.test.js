@@ -8,6 +8,9 @@ const AWS_ID = 'AKIA' + 'Q3EXAMPLE7RANDOM';
 const GH_TOKEN = 'ghp_' + 'aB3dE5gH7jK9mN1pQ3sT5vX7zA9cE1gI3kM5';
 const PEM = '-----BEGIN RSA ' + 'PRIVATE KEY-----';
 
+// Deterministic filler for building fake keys of an exact length.
+const fill = (n) => 'aB3dE5gH7jK9mN1pQ3sT5vX7zA9cE1gI3kM5oP7rS9uW1yZ3'.repeat(4).slice(0, n);
+
 const lines = (...texts) => texts.map((text, i) => ({ file: 'f.js', line: i + 1, text }));
 
 test('detects provider keys and generic secrets, and redacts the value', () => {
@@ -54,4 +57,29 @@ test('does not flag references, placeholders, hashes, or ignored lines', () => {
     ),
   );
   assert.deepEqual(findings, []);
+});
+
+test('each provider rule fires on a sample of its format', () => {
+  const samples = {
+    'aws-secret-access-key': `aws_secret_access_key = "${fill(40)}"`,
+    'github-token': `GH=${'github_pat_' + fill(82)}`,
+    'slack-token': `slack: "${'xoxb-' + '1234567890-' + fill(24)}"`,
+    'slack-webhook': `url = ${'https://hooks.slack.com/services/' + 'T0123ABCD/B0123ABCD/' + fill(24)}`,
+    'stripe-secret-key': `stripe(${JSON.stringify('sk_live_' + fill(24))})`,
+    'google-api-key': `key=${'AIza' + fill(35)}&q=1`,
+    'anthropic-api-key': `new Anthropic({ apiKey: "${'sk-ant-' + 'api03-' + fill(40)}" })`,
+    jwt: `Authorization: Bearer ${'eyJ' + fill(20)}.${'eyJ' + fill(30)}.${fill(43)}`,
+  };
+  for (const [rule, text] of Object.entries(samples)) {
+    const found = scanLines(lines(text));
+    assert.deepEqual(found.map((f) => f.rule), [rule], `${rule}: ${text}`);
+  }
+});
+
+test('long hostile lines finish quickly (no catastrophic backtracking)', () => {
+  const hostile = ['a-'.repeat(80000), 'a.'.repeat(80000), 'eyJ-'.repeat(40000), 'password="'.repeat(16000)];
+  const start = Date.now();
+  for (const text of hostile) scanLines(lines(text));
+  // Each line is ~160 KB. Before the quantifiers were bounded, one took 20 s.
+  assert.ok(Date.now() - start < 2000, `took ${Date.now() - start} ms`);
 });

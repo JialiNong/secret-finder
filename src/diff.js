@@ -64,13 +64,34 @@ export function parseDiff(text) {
 function parsePath(raw) {
   let p = raw;
   if (p.startsWith('"')) {
-    // git quotes paths with special characters, C-style.
-    p = p
-      .slice(1, p.lastIndexOf('"'))
-      .replace(/\\(["\\tn])/g, (_, ch) => ({ t: '\t', n: '\n' })[ch] ?? ch);
+    p = unquoteC(p.slice(1, p.lastIndexOf('"')));
   } else {
     p = p.replace(/\t.*$/, ''); // GNU diff appends "\t<timestamp>"
   }
   if (p === '/dev/null') return null; // deleted file: nothing added
   return p.startsWith('b/') ? p.slice(2) : p;
+}
+
+// git quotes unusual paths C-style. With core.quotepath on (the default),
+// non-ASCII bytes become octal escapes: "caf\303\251.txt" is "café.txt".
+const ESCAPES = { a: 7, b: 8, t: 9, n: 10, v: 11, f: 12, r: 13 };
+
+function unquoteC(s) {
+  const chars = Array.from(s); // code points, so emoji stay whole
+  const bytes = [];
+  for (let i = 0; i < chars.length; i++) {
+    if (chars[i] !== '\\' || i === chars.length - 1) {
+      bytes.push(...Buffer.from(chars[i]));
+      continue;
+    }
+    const next = chars[++i];
+    const octal = /^[0-7]{3}/.exec(chars.slice(i, i + 3).join(''));
+    if (octal) {
+      bytes.push(parseInt(octal[0], 8));
+      i += 2;
+    } else {
+      bytes.push(...(ESCAPES[next] ? [ESCAPES[next]] : Buffer.from(next)));
+    }
+  }
+  return Buffer.from(bytes).toString('utf8');
 }

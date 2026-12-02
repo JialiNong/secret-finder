@@ -41,3 +41,24 @@ test('parseDiff returns only added lines with new-file line numbers', () => {
     { file: 'new file.txt', line: 2, text: 'second' },
   ]);
 });
+
+test('parseDiff handles CRLF, quoted and non-ASCII paths, and diffs without a/ b/ prefixes', () => {
+  const diff = [
+    'diff --git "a/caf\\303\\251 \\"x\\".txt" "b/caf\\303\\251 \\"x\\".txt"',
+    '--- /dev/null',
+    '+++ "b/caf\\303\\251 \\"x\\".txt"',
+    '@@ -0,0 +1 @@',
+    '+one',
+    '--- notes.txt\t2024-01-01 00:00:00',
+    '+++ notes.txt\t2024-01-02 00:00:00', // GNU diff style: no prefix, timestamp
+    '@@ -5,0 +6,2 @@',
+    '+six',
+    '+seven',
+  ].join('\r\n');
+
+  assert.deepEqual(parseDiff(diff), [
+    { file: 'café "x".txt', line: 1, text: 'one' },
+    { file: 'notes.txt', line: 6, text: 'six' },
+    { file: 'notes.txt', line: 7, text: 'seven' },
+  ]);
+});
