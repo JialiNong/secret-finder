@@ -130,29 +130,3 @@ export const RULES = [
     generic: true,
   },
 ];
-
-// File-name rules. Some secrets are whole files, often binary (keystores),
-// so no content rule can see them. A change that adds or edits one of these
-// is reported once per file. Templates such as .env.example are allowed.
-export const PATH_RULES = [
-  {
-    id: 'ssh-private-key-file',
-    reason: 'SSH private key file',
-    regex: /(?:^|\/)id_(?:rsa|dsa|ecdsa|ed25519)$/,
-  },
-  {
-    id: 'keystore-file',
-    reason: 'Key store or certificate bundle with a private key',
-    regex: /\.(?:p12|pfx|jks|keystore|bks|ppk|kdbx)$/i,
-  },
-  {
-    id: 'credentials-file',
-    reason: 'Credentials file',
-    regex: /(?:^|\/)(?:\.netrc|\.pgpass|\.htpasswd|\.git-credentials|terraform\.tfstate(?:\.backup)?)$/,
-  },
-  {
-    id: 'dotenv-file',
-    reason: 'Environment file (usually holds real secrets; commit a .env.example instead)',
-    regex: /(?:^|\/)\.env(?:\.(?!(?:example|sample|template|dist|defaults?)$)[\w.-]+)?$/i,
-  },
-];

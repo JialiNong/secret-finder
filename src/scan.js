@@ -1,4 +1,4 @@
-import { PATH_RULES, RULES } from './rules.js';
+import { RULES } from './rules.js';
 
 export const IGNORE_MARKER = 'secret-finder:ignore';
 
@@ -72,20 +72,6 @@ export function scanLines(addedLines, rules = RULES) {
         });
       }
     }
-  }
-  return findings;
-}
-
-/**
- * Report files that are secrets by name (keystores, SSH keys, .env), whatever
- * their content. These findings have no line or column.
- * @param {string[]} files
- */
-export function scanPaths(files, rules = PATH_RULES) {
-  const findings = [];
-  for (const file of files) {
-    const rule = rules.find((r) => r.regex.test(file));
-    if (rule) findings.push({ file, line: null, column: null, rule: rule.id, reason: rule.reason, match: null });
   }
   return findings;
 }

@@ -91,28 +91,19 @@ async function untrackedAsDiff(root) {
       continue;
     }
     if (!st.isFile()) continue; // symlinks, FIFOs, sockets, devices
-    const header = `diff --git ${quotePath(`a/${f}`)} ${quotePath(`b/${f}`)}\nnew file mode 100644\n`;
-    // Large or binary files: list them like git lists a binary file, so the
-    // file-name rules still see them, but do not read their content. The size
-    // check comes before the read so a huge file is never loaded.
-    const binary = `${header}Binary files /dev/null and ${quotePath(`b/${f}`)} differ\n`;
-    if (st.size > MAX_UNTRACKED_BYTES) {
-      diff += binary;
-      continue;
-    }
+    // Size check before the read, so a huge file is never loaded.
+    if (st.size > MAX_UNTRACKED_BYTES) continue;
     let buf;
     try {
       buf = await readFile(path);
     } catch {
       continue;
     }
-    if (buf.includes(0)) {
-      diff += binary;
-      continue;
-    }
+    if (buf.includes(0)) continue; // binary
     const lines = buf.toString('utf8').split('\n');
     if (lines.at(-1) === '') lines.pop();
-    diff += `${header}--- /dev/null\n+++ ${quotePath(`b/${f}`)}\n`;
+    diff += `diff --git ${quotePath(`a/${f}`)} ${quotePath(`b/${f}`)}\nnew file mode 100644\n`;
+    diff += `--- /dev/null\n+++ ${quotePath(`b/${f}`)}\n`;
     if (lines.length === 0) continue;
     diff += `@@ -0,0 +1,${lines.length} @@\n`;
     diff += lines.map((l) => `+${l}\n`).join('');

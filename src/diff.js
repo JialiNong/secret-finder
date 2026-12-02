@@ -1,4 +1,4 @@
-// Parse a unified diff and return the files it touches and the lines it adds.
+// Parse a unified diff and return the lines it adds.
 //
 // We track the hunk's remaining old/new line counts instead of trusting the
 // line prefix alone: an added line whose content starts with "++" shows up as
@@ -9,21 +9,15 @@
 // empty result, because "no findings" from unread input looks like "clean".
 
 const HUNK_RE = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/;
-const BINARY_RE = /^Binary files (.+) and (.+) differ$/;
 
 export class DiffFormatError extends Error {}
 
 /**
  * @param {string} text unified diff
- * @returns {{
- *   files: string[],
- *   added: { file: string, line: number, text: string }[],
- * }} files: every path the change adds or modifies (binary files included);
- *    added: the added lines with their new-file line numbers
+ * @returns {{ file: string, line: number, text: string }[]} added lines with new-file line numbers
  */
 export function parseDiff(text) {
   const added = [];
-  const files = new Set();
   let file = null;
   let newLine = 0;
   let oldLeft = 0;
@@ -73,18 +67,10 @@ export function parseDiff(text) {
       sawDiff = true;
     } else if (line.startsWith('+++ ')) {
       file = parsePath(line.slice(4));
-      if (file) files.add(file);
       sawDiff = true;
     } else if (line.startsWith('--- ')) {
       sawDiff = true;
     } else {
-      const bin = BINARY_RE.exec(line);
-      if (bin) {
-        const p = parsePath(bin[2]);
-        if (p) files.add(p);
-        sawDiff = true;
-        continue;
-      }
       const m = HUNK_RE.exec(line);
       if (m) {
         oldLeft = m[2] === undefined ? 1 : Number(m[2]);
@@ -98,7 +84,7 @@ export function parseDiff(text) {
   if (!sawDiff && text.trim() !== '') {
     throw new DiffFormatError('the input is not a unified diff');
   }
-  return { files: [...files], added };
+  return added;
 }
 
 function parsePath(raw) {

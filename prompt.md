@@ -145,3 +145,26 @@ reported, by severity:
 - The README was updated to match, including the wrong `password1` claim and
   a wrong column number in the example output.
 - The low-severity items were left as they were.
+
+## Prompt 10: cut back to the task's scope
+
+> I just opened a new chat to review the current state. The AI said I had
+> done a bit too much: the task only asks for 2 to 3 tests and a very short
+> README. So, given that, which 2 to 3 tests do you think must stay, and how
+> short can the README be while still covering the main parts? Based on that,
+> how would you simplify this repo? Also translate this prompt and record it
+> in prompt.md.
+
+**What the AI did:**
+
+- Tests: 23 tests in 3 files became 3 tests in one file. One for the parser
+  (added lines, line numbers), one for the rules (findings, redaction, no
+  placeholders), and one end-to-end test that covers `--commit`, `--diff` on
+  stdin, and the working tree. It also checks that bad input exits 2.
+- README: from about 250 lines to about 50. It now covers how to run it, the
+  exit codes, how it works, and where it fails.
+- Code: it removed the file-name rules (`.p12`, `id_rsa`, `.env` by name), the
+  listing of binary files, and `--json`. These went beyond the task. It kept
+  the parts with a safety reason: fail closed on unreadable input, git called
+  without a shell, `--end-of-options`, untracked files checked with `lstat`
+  and a size limit, and redacted output.
