@@ -46,7 +46,7 @@ test('end to end: commit, working tree (incl. untracked), staged, and bad input'
 
   // --staged scans what will be committed: a secret that is staged but then
   // removed from the file on disk is still caught.
-  writeFileSync(join(repo, 'config.js'), `module.exports = {\n  key: "${AWS_ID}",\n  password: "Zq81mWv0pLx4",\n};\n`);
+  writeFileSync(join(repo, 'config.js'), `module.exports = {\n  key: "${AWS_ID}",\n  password: "Zq81mWv0pLx4",\n};\n`); // secret-finder:ignore
   git('add', 'config.js');
   writeFileSync(join(repo, 'config.js'), `module.exports = {\n  key: "${AWS_ID}",\n};\n`);
   const staged = cli('--staged', '--json');
