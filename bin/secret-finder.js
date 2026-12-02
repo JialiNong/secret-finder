@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 import { parseArgs } from 'node:util';
-import { parseDiff } from '../src/diff.js';
+import { DiffFormatError, parseDiff } from '../src/diff.js';
 import { commitDiff, readDiffFile, stagedDiff, workingTreeDiff } from '../src/input.js';
-import { scanLines } from '../src/scan.js';
+import { scanLines, scanPaths } from '../src/scan.js';
 
 const USAGE = `Usage: secret-finder [options]
 
@@ -18,7 +18,8 @@ Options:
   --json            print findings as JSON
   -h, --help        show this help
 
-Exit codes: 0 no findings, 1 findings, 2 usage or runtime error.
+Exit codes: 0 no findings, 1 findings, 2 usage or runtime error, or input
+that is not a plain unified diff (colored or combined merge output).
 Silence a known false positive by adding "secret-finder:ignore" to the line.`;
 
 async function main(argv) {
@@ -61,13 +62,29 @@ async function main(argv) {
     return 2;
   }
 
-  const findings = scanLines(parseDiff(diffText));
+  let diff;
+  try {
+    diff = parseDiff(diffText);
+  } catch (err) {
+    if (!(err instanceof DiffFormatError)) throw err;
+    // Fail closed: unreadable input must not be reported as clean.
+    console.error(`secret-finder: ${err.message}`);
+    return 2;
+  }
+  // Group by file; a file-name finding (no line) comes before its line findings.
+  const findings = [...scanPaths(diff.files), ...scanLines(diff.added)].sort(
+    (a, b) => (a.file < b.file ? -1 : a.file > b.file ? 1 : (a.line ?? 0) - (b.line ?? 0)),
+  );
 
   if (args.json) {
     console.log(JSON.stringify(findings, null, 2));
   } else {
     for (const f of findings) {
-      console.log(`${f.file}:${f.line}:${f.column}  ${f.rule}  ${f.reason}  ${f.match}`);
+      console.log(
+        f.line === null
+          ? `${f.file}  ${f.rule}  ${f.reason}`
+          : `${f.file}:${f.line}:${f.column}  ${f.rule}  ${f.reason}  ${f.match}`,
+      );
     }
     console.error(
       findings.length === 0 ? 'No secrets found.' : `${findings.length} potential secret(s) found.`,

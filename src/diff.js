@@ -1,21 +1,34 @@
-// Parse a unified diff and return only the lines it adds.
+// Parse a unified diff and return the files it touches and the lines it adds.
 //
 // We track the hunk's remaining old/new line counts instead of trusting the
 // line prefix alone: an added line whose content starts with "++" shows up as
 // "+++ ..." and would otherwise be mistaken for a file header.
+//
+// The parser fails closed. Input it cannot read (colored output, a combined
+// merge diff, text that is not a diff at all) throws instead of returning an
+// empty result, because "no findings" from unread input looks like "clean".
 
 const HUNK_RE = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/;
+const BINARY_RE = /^Binary files (.+) and (.+) differ$/;
+
+export class DiffFormatError extends Error {}
 
 /**
  * @param {string} text unified diff
- * @returns {{ file: string, line: number, text: string }[]}
+ * @returns {{
+ *   files: string[],
+ *   added: { file: string, line: number, text: string }[],
+ * }} files: every path the change adds or modifies (binary files included);
+ *    added: the added lines with their new-file line numbers
  */
 export function parseDiff(text) {
   const added = [];
+  const files = new Set();
   let file = null;
   let newLine = 0;
   let oldLeft = 0;
   let newLeft = 0;
+  let sawDiff = false;
 
   for (const raw of text.split('\n')) {
     const line = raw.endsWith('\r') ? raw.slice(0, -1) : raw;
@@ -45,20 +58,47 @@ export function parseDiff(text) {
       newLeft = 0;
     }
 
+    // Outside a hunk. Content lines that start with these never get here.
+    if (line.startsWith('\x1b[')) {
+      throw new DiffFormatError('the diff contains color codes; produce it with --no-color');
+    }
+    if (line.startsWith('diff --cc ') || line.startsWith('diff --combined ') || line.startsWith('@@@')) {
+      throw new DiffFormatError(
+        'combined merge diffs are not supported; use `git show --diff-merges=first-parent <rev>` or --commit',
+      );
+    }
+
     if (line.startsWith('diff ')) {
       file = null;
+      sawDiff = true;
     } else if (line.startsWith('+++ ')) {
       file = parsePath(line.slice(4));
+      if (file) files.add(file);
+      sawDiff = true;
+    } else if (line.startsWith('--- ')) {
+      sawDiff = true;
     } else {
+      const bin = BINARY_RE.exec(line);
+      if (bin) {
+        const p = parsePath(bin[2]);
+        if (p) files.add(p);
+        sawDiff = true;
+        continue;
+      }
       const m = HUNK_RE.exec(line);
       if (m) {
         oldLeft = m[2] === undefined ? 1 : Number(m[2]);
         newLine = Number(m[3]);
         newLeft = m[4] === undefined ? 1 : Number(m[4]);
+        sawDiff = true;
       }
     }
   }
-  return added;
+
+  if (!sawDiff && text.trim() !== '') {
+    throw new DiffFormatError('the input is not a unified diff');
+  }
+  return { files: [...files], added };
 }
 
 function parsePath(raw) {
@@ -94,4 +134,16 @@ function unquoteC(s) {
     }
   }
   return Buffer.from(bytes).toString('utf8');
+}
+
+/** Quote a path the way git does when it holds quotes, backslashes or control characters. */
+export function quotePath(p) {
+  if (!/["\\\x00-\x1f\x7f]/.test(p)) return p;
+  const escaped = p.replace(/[\\"\x00-\x1f\x7f]/g, (ch) => {
+    const code = ch.charCodeAt(0);
+    const named = { 7: 'a', 8: 'b', 9: 't', 10: 'n', 11: 'v', 12: 'f', 13: 'r' }[code];
+    if (ch === '\\' || ch === '"') return '\\' + ch;
+    return named ? '\\' + named : '\\' + code.toString(8).padStart(3, '0');
+  });
+  return `"${escaped}"`;
 }

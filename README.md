@@ -9,7 +9,7 @@ It needs Node.js 20 or later and git. It has no dependencies.
 
 ```bash
 git clone <this repo> && cd secret-finder
-npm test                                    # 4 tests, node:test
+npm test                                    # node:test, no dependencies
 
 # 1. Uncommitted changes (staged + unstaged + untracked files), default
 node bin/secret-finder.js
@@ -31,17 +31,26 @@ node bin/secret-finder.js --commit HEAD --json
 
 You can also run `npm link` once and then call `secret-finder` anywhere.
 
-Example output (the value is always redacted):
+Example output (the value is always redacted). A file that is a secret by its
+name, such as a key store, has no line number:
 
 ```
+.env  dotenv-file  Environment file (usually holds real secrets; commit a .env.example instead)
+.env:2:19  env-assignment  Hardcoded value for a secret-like environment variable (STRIPE_SECRET_KEY)  Zq********x4
+certs/server.p12  keystore-file  Key store or certificate bundle with a private key
 config.js:2:9  aws-access-key-id  AWS access key ID  AKIA************NDOM
-.env:2:1  env-assignment  Hardcoded value for a secret-like environment variable (STRIPE_SECRET_KEY)  Zq********x4
-2 potential secret(s) found.
+4 potential secret(s) found.
 ```
 
-Exit codes: `0` nothing found, `1` findings, `2` usage or git error. Hooks and
-CI rely on a non-zero exit code to block a commit or fail a build. To silence a
-known false positive, put `secret-finder:ignore` anywhere on that line.
+Exit codes: `0` nothing found, `1` findings, `2` usage or git error, or input
+the tool cannot read. Hooks and CI rely on a non-zero exit code to block a
+commit or fail a build. To silence a known false positive, put
+`secret-finder:ignore` anywhere on that line.
+
+The tool fails closed. A diff with color codes (`git diff --color=always`), a
+combined merge diff (`diff --cc`), or a `--diff` file that is not a diff at all
+exits with `2` and an error message. An earlier version reported these as
+"No secrets found", which a CI job would read as clean.
 
 Stdin must be asked for explicitly (`--diff -`). If the tool read stdin
 whenever it was not a terminal, a CI job with an empty stdin would scan
@@ -77,18 +86,30 @@ input ──► unified diff text ──► parseDiff (added lines only) ──�
 
 1. **One input format.** All three inputs become a unified diff. Commits use
    `git show`, the working tree uses `git diff HEAD`, and untracked files are
-   turned into "new file" diffs. The rest of the pipeline only ever sees diff
-   text.
+   turned into "new file" diffs (or a "Binary files ... differ" line for
+   binary and large files). The rest of the pipeline only ever sees diff
+   text. The working tree is always read from the repository root, so running
+   the tool from a subdirectory still sees an untracked `.env` at the root.
 2. **Only added lines.** The parser tracks each hunk's remaining line counts,
    so it gets new-file line numbers right and does not mistake a content line
    starting with `++` for a `+++` file header.
 3. **Rules, most specific first.** Rules are tried in order of confidence:
    - Provider formats: AWS, GitHub, Slack, Stripe, Google, Anthropic, JWT, and
      PEM private keys. These are near zero false positives.
+   - Provider formats also cover OpenAI, GitLab, npm, PyPI and SendGrid.
    - Heuristics: a credential inside a URL, `password = "..."` style
-     assignments, and `.env`-style `SECRET_KEY=...` lines. Their values must
-     pass a placeholder filter (`${VAR}`, `process.env`, `<your-key>`,
-     `changeme`, ...) and a minimum Shannon entropy.
+     assignments, `.env`-style `SECRET_KEY=...` lines (a trailing `# comment`
+     is allowed), and, in config files only (`.env*`, YAML, `.properties`,
+     `.ini`, `.cfg`, `.conf`), unquoted `password: value` with any key case.
+     Their values must pass a placeholder filter (`${VAR}`, `process.env`,
+     `<your-key>`, `changeme`, YAML tags and aliases, ...) and a minimum
+     Shannon entropy.
+   - File names: SSH private keys (`id_rsa`, ...), key stores (`.p12`, `.pfx`,
+     `.jks`, `.keystore`, `.ppk`, `.kdbx`), `.netrc`, `.pgpass`, `.htpasswd`,
+     `terraform.tfstate`, and `.env` files (but not `.env.example` and other
+     templates). These catch binary secrets that no content rule can read.
+     `.pem` is not on the list: certificates are often public, and a PEM
+     private key is caught by its header.
    - If two rules match the same text on a line, only the more specific one is
      reported.
 4. **Safe output.** Secrets are redacted, so the tool does not leak them again
@@ -96,6 +117,12 @@ input ──► unified diff text ──► parseDiff (added lines only) ──�
 
 Design choices worth noting:
 
+- Untracked files are checked with `lstat` before they are read. Symlinks,
+  FIFOs and devices are skipped, so the tool never reads outside the repo or
+  hangs on `/dev/zero`. The size limit is checked before the read, so a huge
+  file is never loaded into memory.
+- The unquoted-value rule only runs on config files. In source code,
+  `token: req.headers.token` is a variable, not a secret.
 - Git is called with `execFile` (no shell), and with `--end-of-options` plus
   `rev-parse --verify`. A "commit" like `--output=/tmp/x` is rejected instead
   of being run as a git option.
@@ -126,15 +153,21 @@ Design choices worth noting:
 - Secrets split across lines, concatenated, base64-encoded, or otherwise
   obfuscated.
 - Values with spaces or quotes inside them (the generic rules stop at those).
-- Provider formats not in the rule list (Azure, GCP service-account JSON
-  fields, Twilio, npm tokens, and many more).
+- Unquoted values in source code, e.g. `password = s3cr3t` in a `.py` file
+  without quotes, or a lowercase `db_password=...` in a shell script. The
+  unquoted rule runs on config files only, to avoid flagging variables.
+- Provider formats not in the rule list (Azure, Twilio, Datadog, and many
+  more).
+- The content of binary files and of untracked files over 1 MB is not
+  scanned. Their names still go through the file-name rules.
 - **History.** It scans one change. A secret added in an older commit and
   removed later is still in git history and is not reported. Removed lines are
   ignored on purpose.
 - Untracked files over 1 MB and binary files are skipped. Ignored files
   (`.gitignore`) are skipped, which is usually what you want.
 - Merge commits are scanned against their first parent only. Conflict
-  resolutions that differ from both parents are not looked at separately.
+  resolutions that differ from both parents are not looked at separately. A
+  combined diff (`diff --cc`) given to `--diff` is rejected with exit code 2.
 
 **If a secret was already pushed:** rotate it right away. Removing it in a
 new commit, or even rewriting history, is not enough, because clones, forks
@@ -154,8 +187,14 @@ and caches may already have it.
 - Random-looking non-secrets assigned to names like `token` or `secret`
   (e.g. a CSRF field name or a public ID).
 - The placeholder list and the entropy threshold (2.5 bits/char) are
-  heuristics. A weak real password like `password1` is filtered out, and some
-  strings that are not secrets will pass.
+  heuristics. A real password that is exactly a placeholder word
+  (`password`, `secret`, `changeme`, ...) or one repeated character is
+  filtered out. `password1` and passphrases like
+  `correct-horse-battery-staple` are reported. Some strings that are not
+  secrets will pass, e.g. `tokenizer: "gpt2-large1"`.
+- File-name findings cannot be silenced with `secret-finder:ignore`, because a
+  binary file has no line to put the marker on. A test fixture named
+  `release.p12` will always be reported.
 
 **Not done (next steps)**
 
@@ -169,24 +208,33 @@ and caches may already have it.
 
 ## Tests
 
-`npm test` runs 8 tests in 3 files, using only `node:test`.
+`npm test` runs 23 tests in 3 files, using only `node:test`. Each end-to-end
+test builds its own temporary repo, so a failure names one scenario and does
+not hide the others.
 
 - `test/diff.test.js`, the parser:
   - line numbers across hunks, with deleted and new files, a `++` content
     line, and the "no newline" marker
   - CRLF line endings, quoted and octal-escaped non-ASCII paths, and plain
     GNU diff output
+  - binary files listed by name
+  - fail closed on colored, combined and non-diff input (while color codes
+    inside file content are fine)
 - `test/scan.test.js`, the rules:
   - provider and generic detections with redaction
-  - a list of things that must not be flagged
+  - things that must not be flagged, one assertion per line
+  - passphrases versus field names
+  - unquoted values in config files, trailing comments, lowercase keys
+  - file-name rules and allowed templates
   - one sample per provider rule
   - a speed check on 160 KB hostile lines
 - `test/cli.test.js`, end to end in temporary git repos:
   - every input mode (`--commit`, `--staged`, the working tree, `--diff` from
-    a file and from stdin)
-  - correct file and line numbers, human and JSON output, exit codes 0/1/2
-  - an untracked `.env`, a repo with no commits, a merge commit
-  - skipped binary and ignored files
+    a file and from stdin), human and JSON output, exit codes 0/1/2
+  - a merge commit, a repo with no commits, running from a subdirectory
+  - untracked symlinks, large, binary and ignored files
+  - a binary key store in `--staged`
+  - colored and non-diff `--diff` input
   - running outside a git repo, and rejection of option injection
 
 Fake secrets in tests are built by string concatenation, so this repo never

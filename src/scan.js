@@ -1,4 +1,4 @@
-import { RULES } from './rules.js';
+import { PATH_RULES, RULES } from './rules.js';
 
 export const IGNORE_MARKER = 'secret-finder:ignore';
 
@@ -13,10 +13,13 @@ export function isPlaceholder(value) {
   const v = value.toLowerCase();
   if (PLACEHOLDER_WORDS.has(v)) return true;
   if (/^[$%<{[]/.test(value)) return true; // ${VAR}, %VAR%, <token>, {{x}}
+  if (/^[!&*|>]/.test(value)) return true; // YAML tags, anchors, aliases, block scalars
   if (/process\.env|os\.environ|getenv|env\(/i.test(value)) return true;
   if (/example|placeholder|your[_-]|changeme|xxxx|\*\*\*/.test(v)) return true;
   if (/^(.)\1+$/.test(value)) return true; // aaaaaa, 000000
-  if (/^[a-z]+(?:[_-][a-z]+)+$/.test(value)) return true; // access_token (a field name)
+  // A field name such as access_token or api-key. It must itself name a
+  // secret, so a passphrase like correct-horse-battery-staple is still reported.
+  if (/^[a-z]+(?:[_-][a-z]+)+$/.test(value) && /pass|pwd|secret|token|key|cred|auth/.test(value)) return true;
   if (/^(?:\.{0,2}\/)?[\w.-]+(?:\/[\w.-]+)+\.[a-z]{1,5}$/i.test(value)) return true; // bin/tool.js (a path)
   return false;
 }
@@ -51,7 +54,7 @@ export function scanLines(addedLines, rules = RULES) {
     if (text.includes(IGNORE_MARKER)) continue;
     const taken = []; // [start, end) ranges already claimed on this line
     for (const rule of rules) {
-      rule.regex.lastIndex = 0;
+      if (rule.files && !rule.files.test(file)) continue;
       for (const m of text.matchAll(rule.regex)) {
         const secret = m.groups.secret;
         const start = m.index + m[0].indexOf(secret);
@@ -69,6 +72,20 @@ export function scanLines(addedLines, rules = RULES) {
         });
       }
     }
+  }
+  return findings;
+}
+
+/**
+ * Report files that are secrets by name (keystores, SSH keys, .env), whatever
+ * their content. These findings have no line or column.
+ * @param {string[]} files
+ */
+export function scanPaths(files, rules = PATH_RULES) {
+  const findings = [];
+  for (const file of files) {
+    const rule = rules.find((r) => r.regex.test(file));
+    if (rule) findings.push({ file, line: null, column: null, rule: rule.id, reason: rule.reason, match: null });
   }
   return findings;
 }

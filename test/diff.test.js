@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { parseDiff } from '../src/diff.js';
+import { DiffFormatError, parseDiff } from '../src/diff.js';
 
 test('parseDiff returns only added lines with new-file line numbers', () => {
   const diff = [
@@ -34,7 +34,9 @@ test('parseDiff returns only added lines with new-file line numbers', () => {
     '',
   ].join('\n');
 
-  assert.deepEqual(parseDiff(diff), [
+  const { files, added } = parseDiff(diff);
+  assert.deepEqual(files, ['app.js', 'new file.txt']);
+  assert.deepEqual(added, [
     { file: 'app.js', line: 2, text: 'const b = 3;' },
     { file: 'app.js', line: 11, text: '++counter;' },
     { file: 'new file.txt', line: 1, text: 'first' },
@@ -56,9 +58,43 @@ test('parseDiff handles CRLF, quoted and non-ASCII paths, and diffs without a/ b
     '+seven',
   ].join('\r\n');
 
-  assert.deepEqual(parseDiff(diff), [
+  assert.deepEqual(parseDiff(diff).added, [
     { file: 'café "x".txt', line: 1, text: 'one' },
     { file: 'notes.txt', line: 6, text: 'six' },
     { file: 'notes.txt', line: 7, text: 'seven' },
   ]);
+});
+
+test('parseDiff lists binary files, which have no hunks', () => {
+  const diff = [
+    'diff --git a/certs/key.p12 b/certs/key.p12',
+    'new file mode 100644',
+    'index 0000000..bdc955b',
+    'Binary files /dev/null and b/certs/key.p12 differ',
+    'diff --git "a/q\\"x.jks" "b/q\\"x.jks"',
+    'Binary files /dev/null and "b/q\\"x.jks" differ',
+    'diff --git a/gone.pfx b/gone.pfx',
+    'deleted file mode 100644',
+    'Binary files a/gone.pfx and /dev/null differ',
+    '',
+  ].join('\n');
+  assert.deepEqual(parseDiff(diff), { files: ['certs/key.p12', 'q"x.jks'], added: [] });
+});
+
+test('parseDiff fails closed on input it cannot read', () => {
+  const key = 'AKIA' + 'Q3EXAMPLE7RANDOM';
+  const cases = {
+    colored: `\x1b[1mdiff --git a/a b/a\x1b[m\n\x1b[1m+++ b/a\x1b[m\n\x1b[36m@@ -0,0 +1 @@\x1b[m\n\x1b[32m+k = "${key}"\x1b[m\n`,
+    combined: `diff --cc a\n--- a/a\n+++ b/a\n@@@ -1,1 -1,1 +1,2 @@@\n  x\n++k = "${key}"\n`,
+    'not a diff': `const k = "${key}";\n`,
+  };
+  for (const [name, text] of Object.entries(cases)) {
+    assert.throws(() => parseDiff(text), DiffFormatError, name);
+  }
+  // Empty input and a diff with no hunks (a pure rename) are fine.
+  assert.deepEqual(parseDiff(''), { files: [], added: [] });
+  assert.deepEqual(parseDiff('diff --git a/x b/y\nsimilarity index 100%\nrename from x\nrename to y\n').added, []);
+  // Color codes inside a file's content are not color output.
+  const content = '--- a/t.txt\n+++ b/t.txt\n@@ -0,0 +1 @@\n+\x1b[31mred\n';
+  assert.equal(parseDiff(content).added[0].text, '\x1b[31mred');
 });

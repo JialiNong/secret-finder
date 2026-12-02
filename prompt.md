@@ -89,3 +89,59 @@ The new tests found two real bugs, which it fixed:
 
 - quadratic regex time on long lines, 20 s for 160 KB
 - octal-escaped non-ASCII file names were not decoded
+
+## Prompt 8: review against the task statement
+
+> [Pasted the full task statement again.]
+>
+> This is the original task. Based on it, review the current secret-finder
+> code in reverse: from the angles of code structure, functionality, test
+> coverage and security, tell me what is wrong, and list the severity of
+> each problem.
+
+**What the AI did:** It read every file, ran the tests, and checked each
+suspected problem in a temporary repo instead of only reading the code. It
+reported, by severity:
+
+- High: unreadable input was reported as clean (colored `git diff`, a
+  combined merge diff, a file that is not a diff all gave "No secrets found"
+  and exit code 0); running from a subdirectory missed untracked files at the
+  repo root; common formats were missed (unquoted YAML `password: x`, `.env`
+  lines with a trailing `# comment`, lowercase `.env` keys).
+- Medium: untracked files were read whole before the size check and symlinks
+  were followed (reading outside the repo, possible hang on a FIFO); the
+  placeholder filter dropped real passphrases like
+  `correct-horse-battery-staple`, and the README wrongly said `password1` is
+  filtered; no file-name rules, so binary key stores (`.p12`, `.jks`) were
+  invisible; missing OpenAI, GitLab and npm token formats; two large CLI
+  tests with shared state that hid later failures.
+- Low: inconsistent test counts in the README, an ignore marker that silences
+  a whole line, file names printed to the terminal without escaping,
+  `core.fsmonitor` in an untrusted repo, a wall-clock timing test.
+
+## Prompt 9: fix and log
+
+> OK, fix all the high and medium risks you listed. Also save the prompts from
+> this conversation into prompt.md, translated into English.
+
+**What the AI did:**
+
+- The parser now fails closed: color codes, combined diffs and non-diff input
+  exit with code 2 and an error message.
+- The working-tree mode runs from the repository root.
+- Untracked files are checked with `lstat` first: symlinks, FIFOs and devices
+  are skipped, and the size limit is checked before reading.
+- New rules: unquoted values in config files (YAML, `.env*`, `.properties`,
+  `.ini`, ...), trailing comments on `.env` lines, OpenAI, GitLab, npm, PyPI
+  and SendGrid tokens, and file-name rules for SSH keys, key stores,
+  credentials files and `.env` (templates like `.env.example` allowed).
+- The field-name filter now needs a secret-like word, so passphrases are
+  reported.
+- Output is sorted by file and line.
+- The CLI tests were split into one test per scenario, each with its own repo.
+  Every fix has a regression test. The AI ran the new end-to-end tests against
+  the old source and 5 of them failed, which confirmed they cover the bugs.
+  23 tests in total.
+- The README was updated to match, including the wrong `password1` claim and
+  a wrong column number in the example output.
+- The low-severity items were left as they were.

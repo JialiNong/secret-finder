@@ -1,7 +1,8 @@
 import { execFile } from 'node:child_process';
-import { readFile } from 'node:fs/promises';
+import { lstat, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
+import { quotePath } from './diff.js';
 
 const run = promisify(execFile);
 const MAX_BUFFER = 256 * 1024 * 1024;
@@ -53,37 +54,67 @@ export async function stagedDiff(cwd) {
 }
 
 export async function workingTreeDiff(cwd) {
+  // Work from the repository root. `git diff` always covers the whole repo,
+  // but `git ls-files --others` only lists files under the current directory,
+  // so running from a subdirectory would silently skip an untracked .env at
+  // the root.
+  const root = (await git(['rev-parse', '--show-toplevel'], cwd)).trim();
+
   // Diff the working tree (staged + unstaged) against HEAD. A repo with no
   // commits yet has no HEAD, so compare against the empty tree instead.
   let base = 'HEAD';
   try {
-    await git(['rev-parse', '--verify', '--quiet', 'HEAD'], cwd);
+    await git(['rev-parse', '--verify', '--quiet', 'HEAD'], root);
   } catch {
-    base = (await git(['hash-object', '-t', 'tree', '/dev/null'], cwd)).trim();
+    base = (await git(['hash-object', '-t', 'tree', '/dev/null'], root)).trim();
   }
-  const tracked = await git(['diff', ...DIFF_FLAGS, base], cwd);
-  return tracked + (await untrackedAsDiff(cwd));
+  const tracked = await git(['diff', ...DIFF_FLAGS, base], root);
+  return tracked + (await untrackedAsDiff(root));
 }
 
 // `git diff` ignores untracked files, yet a freshly created .env is the most
-// common leak. Turn each untracked, non-ignored text file into an "added file"
-// diff so the rest of the pipeline treats it the same way.
-async function untrackedAsDiff(cwd) {
-  const out = await git(['ls-files', '--others', '--exclude-standard', '-z'], cwd);
+// common leak. Turn each untracked, non-ignored file into an "added file" diff
+// so the rest of the pipeline treats it the same way.
+async function untrackedAsDiff(root) {
+  const out = await git(['ls-files', '--others', '--exclude-standard', '-z'], root);
   const files = out.split('\0').filter(Boolean);
   let diff = '';
   for (const f of files) {
-    let buf;
+    const path = join(root, f);
+    let st;
     try {
-      buf = await readFile(join(cwd, f));
+      // lstat, not stat: a symlink is committed as its target path, not as the
+      // file it points to. Following it would read files outside the repo, and
+      // a link to a FIFO or /dev/zero would hang or exhaust memory.
+      st = await lstat(path);
     } catch {
       continue;
     }
-    if (buf.length > MAX_UNTRACKED_BYTES || buf.includes(0)) continue; // large or binary
+    if (!st.isFile()) continue; // symlinks, FIFOs, sockets, devices
+    const header = `diff --git ${quotePath(`a/${f}`)} ${quotePath(`b/${f}`)}\nnew file mode 100644\n`;
+    // Large or binary files: list them like git lists a binary file, so the
+    // file-name rules still see them, but do not read their content. The size
+    // check comes before the read so a huge file is never loaded.
+    const binary = `${header}Binary files /dev/null and ${quotePath(`b/${f}`)} differ\n`;
+    if (st.size > MAX_UNTRACKED_BYTES) {
+      diff += binary;
+      continue;
+    }
+    let buf;
+    try {
+      buf = await readFile(path);
+    } catch {
+      continue;
+    }
+    if (buf.includes(0)) {
+      diff += binary;
+      continue;
+    }
     const lines = buf.toString('utf8').split('\n');
     if (lines.at(-1) === '') lines.pop();
+    diff += `${header}--- /dev/null\n+++ ${quotePath(`b/${f}`)}\n`;
     if (lines.length === 0) continue;
-    diff += `diff --git a/${f} b/${f}\n--- /dev/null\n+++ b/${f}\n@@ -0,0 +1,${lines.length} @@\n`;
+    diff += `@@ -0,0 +1,${lines.length} @@\n`;
     diff += lines.map((l) => `+${l}\n`).join('');
   }
   return diff;
